@@ -1,0 +1,77 @@
+name: exp67
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.5.1
+      - name: Descompactar e aplicar o ajuste
+        run: |
+          set -e
+          unzip -q 67clientv2-sourcedbysub5larp.zip -d src67
+          cat > patch67.py <<'PYEOF'
+          import re, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          f = root / "src/main/java/org/lwjgl/nanovg/NanoVGGL3.java"
+          t = f.read_bytes().decode("utf-8")
+          def sub(old, new):
+              global t
+              assert t.count(old) == 1, (old, t.count(old))
+              t = t.replace(old, new)
+          S = "NvgBackendSel.mode()"
+          sub("return nnvgCreate(flags);",
+              "switch (%s) { case 1: return NanoVGGL2.nvgCreate(flags); case 2: return NanoVGGLES2.nvgCreate(flags); case 3: return NanoVGGLES3.nvgCreate(flags); default: return nnvgCreate(flags); }" % S)
+          sub("    nnvgDelete(ctx);",
+              "    switch (%s) { case 1: NanoVGGL2.nvgDelete(ctx); break; case 2: NanoVGGLES2.nvgDelete(ctx); break; case 3: NanoVGGLES3.nvgDelete(ctx); break; default: nnvgDelete(ctx); }" % S)
+          sub("return nnvglCreateImageFromHandle(ctx, textureId, w, h, flags);",
+              "switch (%s) { case 1: return NanoVGGL2.nvglCreateImageFromHandle(ctx, textureId, w, h, flags); case 2: return NanoVGGLES2.nvglCreateImageFromHandle(ctx, textureId, w, h, flags); case 3: return NanoVGGLES3.nvglCreateImageFromHandle(ctx, textureId, w, h, flags); default: return nnvglCreateImageFromHandle(ctx, textureId, w, h, flags); }" % S)
+          sub("return nnvglImageHandle(ctx, image);",
+              "switch (%s) { case 1: return NanoVGGL2.nvglImageHandle(ctx, image); case 2: return NanoVGGLES2.nvglImageHandle(ctx, image); case 3: return NanoVGGLES3.nvglImageHandle(ctx, image); default: return nnvglImageHandle(ctx, image); }" % S)
+          f.write_bytes(t.encode("utf-8"))
+          (root / "src/main/java/org/lwjgl/nanovg/NvgBackendSel.java").write_text('''package org.lwjgl.nanovg;
+
+          import net.fabricmc.loader.api.FabricLoader;
+
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+
+          public final class NvgBackendSel {
+              private static int mode = -1;
+
+              private NvgBackendSel() {}
+
+              public static synchronized int mode() {
+                  if (mode >= 0) return mode;
+                  mode = 1;
+                  try {
+                      Path f = FabricLoader.getInstance().getConfigDir().resolve("nvgbackend.txt");
+                      if (!Files.exists(f)) Files.writeString(f, "gl2\\n# opcoes: gl3, gl2, gles2, gles3\\n");
+                      String s = Files.readString(f).trim().split("\\\\s+")[0].toLowerCase();
+                      mode = s.equals("gl3") ? 0 : s.equals("gles2") ? 2 : s.equals("gles3") ? 3 : 1;
+                      System.out.println("[nvgbackend] usando " + s + " (" + f + ")");
+                  } catch (Throwable t) {
+                      System.out.println("[nvgbackend] erro: " + t);
+                  }
+                  return mode;
+              }
+          }
+          ''', encoding="utf-8")
+          print("patched")
+          PYEOF
+          python3 patch67.py src67/67client
+      - name: Compilar
+        working-directory: src67/67client
+        run: gradle build --no-daemon -x test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exp67
+          path: src67/67client/build/libs/*.jar
